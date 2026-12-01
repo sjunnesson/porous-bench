@@ -5,7 +5,13 @@
 // button.press_count() is taps since the app loaded, both keys together.
 //
 // Key A is also Resident's system button: during the boot countdown a tap
-// loads the saved app now, a long press forgets it.
+// loads the saved app now, a long press forgets it Held through boot for
+// 3 s, it opens the WiFi setup portal and keeps the saved network
+// (Resident's SandboxConfig::wifiPortalHoldMs, on by default since 0.16.0).
+// Where key A is BOOT, a strapping pin, press it just after reset, not
+// through it (that starts the ROM's download mode): Resident asks a second
+// or more after reset, once the board has waited for a monitor and lit its
+// screen.
 //
 // Keys pull their pin to GND and get the internal pull-up. On the Waveshare
 // driver board key A is IO12, which has no pull-up of its own (it's a boot
@@ -27,7 +33,7 @@ public:
   void update() override;
   void onAppReset() override { _taps = 0; }
 
-  bool pressed() override { return _keys[0].down; }  // key A, debounced, for the runtime
+  bool pressed() override;  // key A, debounced, for the runtime, in setup() too
 
 private:
   static constexpr uint32_t DEBOUNCE_MS = 30;

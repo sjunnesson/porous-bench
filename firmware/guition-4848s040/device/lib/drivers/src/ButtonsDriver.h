@@ -27,7 +27,7 @@ public:
   void update() override;
   void onAppReset() override { _taps = 0; }
 
-  bool pressed() override { return _keys[0].down; }  // key A, debounced, for the runtime
+  bool pressed() override;  // key A, debounced, for the runtime, in setup() too
 
 private:
   static constexpr uint32_t DEBOUNCE_MS = 30;
