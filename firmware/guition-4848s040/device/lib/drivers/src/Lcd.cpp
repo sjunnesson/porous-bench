@@ -53,6 +53,10 @@ bool Canvas::begin(int rotation) {
 // The frame to draw the next picture into: one that is neither on the glass nor waiting to go there
 // (of three, one always is free), the one that lacks least. Taken up at the first thing drawn after a
 // flip, by when the vertical sync has usually freed the frame the picture before last was in.
+// How many tiles a mask has, and its first: in the mask's own width.
+static inline int ones(Canvas::Mask m) { return sizeof(m) == 8 ? __builtin_popcountll(m) : __builtin_popcount((uint32_t)m); }
+static inline int first(Canvas::Mask m) { return sizeof(m) == 8 ? __builtin_ctzll(m) : __builtin_ctz((uint32_t)m); }
+
 void Canvas::open() {
   service();  // a frame still waiting its turn goes out before the next is begun
   int best = -1, fewest = 0;
@@ -60,7 +64,7 @@ void Canvas::open() {
     for (int i = 0; i < FRAMES; i++) {
       if (i == newest_ || RgbPanel::inUse(frame_[i])) continue;  // the newest may still be waiting its turn (service)
       int lacks = 0;
-      for (int band = 0; band < TILES_Y; band++) lacks += __builtin_popcount(stale_[i][band]);
+      for (int band = 0; band < TILES_Y; band++) lacks += ones(stale_[i][band]);
       if (best < 0 || lacks < fewest) best = i, fewest = lacks;
     }
     // None free: one on the glass, one named to follow it and the newest waiting behind that. The next
@@ -75,20 +79,20 @@ void Canvas::open() {
 
 // Tiles of one band over from the newest frame, runs of them a row at a time. The frames are turned
 // alike, and a tile's rows start on 32 bytes.
-void Canvas::bring(int band, uint32_t bits) {
+void Canvas::bring(int band, Mask bits) {
   const uint16_t* front = frame_[newest_];
   while (bits) {
-    int a = __builtin_ctz(bits), b = a;
+    int a = first(bits), b = a;
     while (b + 1 < TILES_X && (bits >> (b + 1) & 1)) b++;
-    bits &= ~((2u << b) - (1u << a));
+    bits &= ~((Mask(2) << b) - (Mask(1) << a));
     size_t at = (size_t)band * TILE * W + a * TILE, bytes = (size_t)(b - a + 1) * TILE * 2;
     for (int r = 0; r < TILE; r++, at += W) memcpy(buf_ + at, front + at, bytes);
   }
 }
 
-void Canvas::touch(int band, uint32_t bits) {
+void Canvas::touch(int band, Mask bits) {
   if (!open_) open();
-  uint32_t s = stale_[back_][band] & bits;
+  Mask s = stale_[back_][band] & bits;
   if (s) {
     bring(band, s);
     stale_[back_][band] &= ~s;
@@ -100,15 +104,15 @@ void Canvas::touch(int band, uint32_t bits) {
 // it will be written, so a stale tile wholly inside it needn't be brought over first.
 void Canvas::prepare(int fx0, int fy0, int fx1, int fy1, bool covers) {
   if (!open_) open();
-  uint32_t* stale = stale_[back_];
-  uint32_t bits = (2u << (fx1 / TILE)) - (1u << (fx0 / TILE));
+  Mask* stale = stale_[back_];
+  Mask bits = (Mask(2) << (fx1 / TILE)) - (Mask(1) << (fx0 / TILE));
   int c0 = (fx0 + TILE - 1) / TILE, c1 = (fx1 + 1) / TILE - 1;  // the columns it covers edge to edge
-  uint32_t whole = covers && c1 >= c0 ? (2u << c1) - (1u << c0) : 0;
+  Mask whole = covers && c1 >= c0 ? (Mask(2) << c1) - (Mask(1) << c0) : 0;
   for (int band = fy0 / TILE; band <= fy1 / TILE; band++) {
-    uint32_t s = stale[band] & bits;
+    Mask s = stale[band] & bits;
     if (s) {
       bool rows = band * TILE >= fy0 && band * TILE + TILE - 1 <= fy1;
-      uint32_t need = rows ? s & ~whole : s;
+      Mask need = rows ? s & ~whole : s;
       if (need) bring(band, need);
       stale[band] &= ~bits;
     }
@@ -120,7 +124,7 @@ void Canvas::fillScreen(uint16_t c) {
   if (clipped()) return fillRect(clipX0, clipY0, clipX1 - clipX0, clipY1 - clipY0, c);
   if (!open_) open();
   std::fill_n(buf_, W * H, c);
-  for (int band = 0; band < TILES_Y; band++) stale_[back_][band] = 0, dirty_[band] = (1u << TILES_X) - 1;
+  for (int band = 0; band < TILES_Y; band++) stale_[back_][band] = 0, dirty_[band] = (Mask(2) << (TILES_X - 1)) - 1;
 }
 
 // Rectangles a frame row at a time, straight into the frame.
@@ -283,7 +287,7 @@ void Canvas::pushDisc(int cx, int cy, int r0, int r1, const uint8_t* const* rows
   // over for those. Tiles its edges cross come over first, and tiles it misses aren't touched.
   if (!open_) open();
   for (int band = fy0 / TILE; band <= fy1 / TILE; band++) {
-    uint32_t cross = 0, whole = 0;
+    Mask cross = 0, whole = 0;
     int ty0 = band * TILE, ty1 = ty0 + TILE - 1;
     int near_y = max(max(ty0 - fcy, fcy - ty1), 0), far_y = max(fcy - ty0, ty1 - fcy);
     for (int col = fx0 / TILE; col <= fx1 / TILE; col++) {
@@ -292,9 +296,9 @@ void Canvas::pushDisc(int cx, int cy, int r0, int r1, const uint8_t* const* rows
       int nearest = near_x * near_x + near_y * near_y, farthest = far_x * far_x + far_y * far_y;
       if (nearest > r1 * r1 || farthest < r0 * r0) continue;
       bool all = nearest >= r0 * r0 && farthest <= r1 * r1 && tx0 >= fx0 && tx1 <= fx1 && ty0 >= fy0 && ty1 <= fy1;
-      (all ? whole : cross) |= 1u << col;
+      (all ? whole : cross) |= Mask(1) << col;
     }
-    uint32_t s = stale_[back_][band] & cross;
+    Mask s = stale_[back_][band] & cross;
     if (s) bring(band, s);
     stale_[back_][band] &= ~(cross | whole);
     dirty_[band] |= cross | whole;
@@ -330,14 +334,14 @@ void Canvas::pushDisc(int cx, int cy, int r0, int r1, const uint8_t* const* rows
 // What this frame still lacks comes over from the newest, and it is the newest itself: the caller has
 // it shown (presentDirty). The tiles drawn in it are what the other two now lack.
 uint32_t Canvas::flip() {
-  uint32_t any = 0;
+  Mask any = 0;
   for (int band = 0; band < TILES_Y; band++) any |= dirty_[band];
   if (!any) return 0;
   uint32_t pixels = 0;
   for (int band = 0; band < TILES_Y; band++) {
     if (stale_[back_][band]) bring(band, stale_[back_][band]);
     for (int i = 0; i < FRAMES; i++) stale_[i][band] = i == back_ ? 0 : stale_[i][band] | dirty_[band];
-    pixels += __builtin_popcount(dirty_[band]) * TILE * TILE;
+    pixels += ones(dirty_[band]) * TILE * TILE;
     dirty_[band] = 0;
   }
   newest_ = back_;

@@ -18,6 +18,7 @@
 #pragma once
 #include <Arduino.h>
 #include <algorithm>
+#include <type_traits>
 #include <utility>
 #include <Adafruit_GFX.h>
 #include <ResidentRenderTargets.h>
@@ -43,6 +44,10 @@ class Canvas : public GFXcanvas16 {
 public:
   static constexpr int W = Lcd::WIDTH, H = Lcd::HEIGHT, TILE = 16, TILES_X = W / TILE, TILES_Y = H / TILE;
   static constexpr int FRAMES = 3;
+  // A band's tiles, a bit each: 32 bits for a panel up to 512 pixels across (the Guition's 30 tiles, and
+  // one word of the S3's), 64 for a wider one (720 across is 45).
+  using Mask = std::conditional<(TILES_X > 32), uint64_t, uint32_t>::type;
+  static_assert(TILES_X <= 64 && W % TILE == 0 && H % TILE == 0, "a band's tiles fit a Mask, and tiles fill the panel");
 
   Canvas() : GFXcanvas16(W, H, false) {}  // no buffer: the base class draws nothing itself
   // The panel's three frames, the picture turned `rotation` degrees. False without them.
@@ -112,13 +117,13 @@ private:
   }
   // A frame pixel written, its tile made ready first if this frame hasn't drawn on it yet.
   inline void store(int fx, int fy, uint16_t c) {
-    uint32_t bit = 1u << (fx / TILE);
+    Mask bit = Mask(1) << (fx / TILE);
     if (!(dirty_[fy / TILE] & bit)) touch(fy / TILE, bit);
     buf_[fy * W + fx] = c;
   }
-  void touch(int band, uint32_t bits);                                   // before drawing on part of these tiles
+  void touch(int band, Mask bits);                                       // before drawing on part of these tiles
   void prepare(int fx0, int fy0, int fx1, int fy1, bool covers);         // before drawing on a frame rectangle
-  void bring(int band, uint32_t bits);                                   // stale tiles over from the newest frame
+  void bring(int band, Mask bits);                                       // stale tiles over from the newest frame
   void open();                                                           // take up a frame to draw into
   template <class Colour>
   void put(int x, int y, int w, int x0, int y0, int x1, int y1, const uint8_t* src, int bpp, Colour colour);
@@ -129,8 +134,8 @@ private:
   int back_ = 1;
   int newest_ = 0;           // the last one shown, complete: the driver starts on frame 0, black like the rest
   int rot_ = 0;
-  uint32_t dirty_[TILES_Y] = {};          // tiles drawn on since the last flip: per band of 16 rows, a bit per 16 columns
-  uint32_t stale_[FRAMES][TILES_Y] = {};  // tiles each frame lacks, that the newest has
+  Mask dirty_[TILES_Y] = {};          // tiles drawn on since the last flip: per band of 16 rows, a bit per 16 columns
+  Mask stale_[FRAMES][TILES_Y] = {};  // tiles each frame lacks, that the newest has
 };
 
 extern GFXcanvas16* canvas;
