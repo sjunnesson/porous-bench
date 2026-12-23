@@ -441,6 +441,11 @@ and stage 1's card.
    150 Hz, ESPHome's PWM, it whined faintly when dim; at 20 kHz it's silent and fades as smoothly,
    so the firmware runs it at 20 kHz.
 
+**Staying online** (since 2026-12-24, from the S3-Touch-LCD-2): Courier stops for good after 10 failed
+reconnects, and Wi-Fi lost during one leaves the board in its setup portal. `KeepConnecting.h` starts it
+again after a minute, and reboots out of the portal after three if the board was online earlier. Built
+here, but not yet seen to do it on this board.
+
 Also from that board:
 
 - The CH340 shows up as `/dev/cu.usbserial-10` (VID:PID 1A86:7523), and auto-reset flashes it with

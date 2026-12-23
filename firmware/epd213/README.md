@@ -47,6 +47,10 @@ doesn't, because this board's app memory is measured and has no room to spare.
 
 ## Quirks worth knowing
 
+- **Staying online** (since 2026-12-24, from the S3-Touch-LCD-2): Courier stops for good after 10 failed
+  reconnects, and Wi-Fi lost during one leaves the board in its setup portal. `KeepConnecting.h` starts it
+  again after a minute, and reboots out of the portal after three if the board was online earlier. Built
+  here, but not yet seen to do it on this board.
 - **The panel is a V2, not a V4.** The ribbon reads `HINK-E0213A22-A0` (2019): Waveshare's 2.13" V2,
   controller IL3897 / SSD1675A. Geometry and RAM layout match the V4 (122×250, 16-byte rows,
   bit = 1 white, window from x0/y0), and the SSD1680's full refresh (0x22 = 0xF7) happens to work,

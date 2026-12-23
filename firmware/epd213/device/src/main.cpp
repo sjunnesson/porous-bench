@@ -8,6 +8,7 @@
 #include <Resident.h>
 #include <ResidentNvsStore.h>
 #include "BootGuard.h"
+#include "KeepConnecting.h"
 #include <ResidentLgfxModule.h>
 #include "EpdFrame.h"
 #include "ScreenDriver.h"
@@ -120,6 +121,7 @@ void setup() {
 void loop() {
   sandbox.loop();
   BootGuard::loop();
+  KeepConnecting::loop(sandbox);
 
   static uint32_t lastBeat = 0;
   if (millis() - lastBeat >= 30000) {

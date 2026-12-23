@@ -44,6 +44,10 @@ Brought up and tested on hardware 2026-10-12: device type `xiao-round`, firmware
 
 ## What bring-up taught
 
+- **Staying online** (since 2026-12-24, from the S3-Touch-LCD-2): Courier stops for good after 10 failed
+  reconnects, and Wi-Fi lost during one leaves the board in its setup portal. `KeepConnecting.h` starts it
+  again after a minute, and reboots out of the portal after three if the board was online earlier. Built
+  here, but not yet seen to do it on this board.
 - **Chip:** ESP32-S3 (QFN56) rev v0.2, 8 MB embedded octal PSRAM (`qio_opi`), 8 MB flash, on
   Arduino core 3.3.12 (2.0.17 until 2026-11-01). PlatformIO's `seeed_xiao_esp32s3` board already sets
   the PSRAM and native-USB flags. `Serial.setTxTimeoutMs(0)`: plugged into a computer with no
