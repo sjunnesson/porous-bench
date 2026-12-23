@@ -123,7 +123,7 @@ counts page views with Vercel Web Analytics: no cookies, and nothing about your 
 | Waveshare ESP32-S3-Touch-LCD-2 | IPS LCD, ST7789T3, touch (CST816D), IMU | 240×320 | SPI 80 MHz |
 | Waveshare ESP32-S3-Touch-AMOLED-1.32 | AMOLED, CO5300, round, touch (CST820) | 466×466 | QSPI 40 MHz |
 | Seeed Studio Round Display for XIAO (on a XIAO ESP32S3) | IPS LCD, GC9A01, round, touch (CHSC6X) | 240×240 | SPI 80 MHz |
-| Guition ESP32-S3-4848S040 (4″ wall panel) | IPS LCD, ST7701S, touch (GT911), no buttons | 480×480 | 16-bit RGB 12 MHz |
+| Guition ESP32-S3-4848S040 (4″ wall panel) | IPS LCD, ST7701S, touch (GT911), no buttons | 480×480 | 16-bit RGB 17 MHz |
 | SmartKnob View (ESP32-S3 base) | IPS LCD, GC9A01, round, on a motor knob (`haptic`), its press button A, eight LEDs round it (`leds`) | 240×240 | SPI 40 MHz |
 | Espressif ESP-Mosaico (ESP32-S31) | AMOLED, CO5300, rounded corners, touch (CST9220), IMU | 480×480 | QSPI 40 MHz |
 | Waveshare ESP32-S3-AMOLED-1.91 (and -Touch-, FT3168) | AMOLED, RM67162, IMU | 240×536 (536×240 landscape) | QSPI 40 MHz |
@@ -409,8 +409,8 @@ sandbox:
 - **Lifecycle**: `init`, `on_tick` every 100 ms with real `dt_ms`, `on_event` from an 8-slot ring,
   `ctx.time_ms`. Apps that define no callback are rejected.
 - **Sandbox**: no `os`, `io`, `load`, `require` or `debug`. As on a board, a dispatch (loading the app,
-  `init`, a tick, an event) still running after 1000 ms gets `execution deadline exceeded (1000 ms)` and
-  the app carries on; `on_tick` errors are rate-limited like the device. A browser runs Lua 50 to 100
+  `init`, a tick, an event) still running after 1000 ms (8000 on the Guition, as its firmware sets it) gets
+  `execution deadline exceeded (1000 ms)` and the app carries on; `on_tick` errors are rate-limited like the device. A browser runs Lua 50 to 100
   times faster than a board, so Bench times it in instructions: about 4 million, what an ESP32-S3 runs
   in 1000 ms (other chips aren't measured; the C6 runs fewer). The browser's own clock counts too, for
   slow calls. Where a board's deadline can't stop a runaway, the board hangs, so Bench halts the app.
@@ -433,7 +433,8 @@ wrap-around (the VM is 64-bit), the boot countdown.
 Resident boards can offer an optional `lvgl` module (LVGL 9 through luavgl) instead of drawing with
 `lgfx`, and Bench simulates it. The difference that matters is **who drives the motion**: `on_tick`
 runs at 10 Hz, but LVGL has its own timer pump. On the reference board it runs every 33 ms
-(`LV_DEF_REFR_PERIOD`), calling `lvgl.Anim` callbacks and `lvgl.Timer`s and redrawing what changed.
+(`LV_DEF_REFR_PERIOD`; every 15 on the S3-Touch-LCD-2 and the XIAO Round Display, and on each of the
+Guition's 60 scans a second, as Bench's firmware for them does), calling `lvgl.Anim` callbacks and `lvgl.Timer`s and redrawing what changed.
 So continuous motion belongs in an `Anim`, never in `on_tick`:
 
 ```lua

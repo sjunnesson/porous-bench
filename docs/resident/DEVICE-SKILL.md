@@ -87,12 +87,13 @@ compiling it takes about 6x its size, so stay under ~4 KB of Lua (~8 KB on the C
 costs ~35 KB once touched. There Lua has a heap of its own: an app that doesn't fit stops with "not
 enough memory" and the board stays online for the next one.
 
-Each dispatch (loading the app, `init`, a tick, an event) gets 1000 ms. Past that, a board raises
+Each dispatch (loading the app, `init`, a tick, an event) gets 1000 ms (8000 on the Guition 4848S040,
+as its firmware sets it). Past that, a board raises
 `execution deadline exceeded (1000 ms)` and the app carries on. Bench counts the 1000 ms as about 4
 million Lua instructions, what an ESP32-S3 runs (the C6 runs far fewer: see below). Nothing times an
 LVGL callback, and before Resident 0.14 nothing stopped a coroutine that never yields back or a
 dispatch that catches the deadline error with `pcall` and carries on. Those hang a board, so Bench
-halts the app. Bench's own boards run 0.14, where the deadline reaches coroutines and can't be
+halts the app. Bench's own boards run 0.16, where the deadline reaches coroutines and can't be
 caught, and an app stopped three times in 30 s is paused (`app_throttled`).
 
 As on a board, an error doesn't end the app: one in `init` (or in the top-level code, past the
@@ -112,7 +113,7 @@ the `flip()` that pushes the frame) delays the next one, and the frame rate drop
 S3-Touch-LCD-2, the XIAO and the C6 a `flip()` sends only the 16×16 squares drawn on since the last
 one, and Bench times a flip the same way, so drawing less is faster on both. On the Guition (its
 firmware since 2026-11-06) a flip sends nothing: the board draws into a frame that isn't on the
-glass and shows it at the next vertical sync, 42 times a second at most, so there a frame costs
+glass and shows it at the next vertical sync, 60 times a second at most, so there a frame costs
 what drawing it costs.
 
 - **ESP32-C6: no FPU.** Every float operation is emulated, and `math.sin`, `math.sqrt` and `^` cost
@@ -199,7 +200,8 @@ what drawing it costs.
   doesn't exist is an error, `property not found`, not nil. To measure text now, keep a hidden label:
   `ruler:set { text = t }`, `ruler:align_to { base = ruler:get_parent(), type = lvgl.ALIGN.TOP_LEFT }` (it
   lays out at once, and its `base` is required), then `ruler.w`. Bench does all of this as a board does.
-- **Faster than a 10 Hz `on_tick` with `lgfx`:** `lvgl.Timer` runs at ~30 fps on boards with `lvgl`. Bind
+- **Faster than a 10 Hz `on_tick` with `lgfx`:** `lvgl.Timer` runs at ~30 fps on boards with `lvgl` (~60 on
+  Bench's S3-Touch-LCD-2, XIAO and Guition, which tick at 30 already). Bind
   LVGL first and `lgfx` last (the last bind owns the screen; the timer keeps running), and fall
   back to `on_tick` where `lvgl` is nil.
 - **Stiff springs at 10 Hz:** a spring that's stable at 30 fps can blow up at a 100 ms tick (and
@@ -609,7 +611,9 @@ LVGL 9 through luavgl, per Resident's `prompts/lvgl.md`. `lvgl.bind("main")` ret
 handle and claims the panel (`lgfx` flips are then dropped: one library per panel). Fonts: the
 `montserrat` family at 8, 14, 16, 20, 24, 28, 32, 36, 40 and 48 px (`lvgl.Font("montserrat", 20)`;
 other sizes snap to the nearest). Put continuous motion in `lvgl.Anim`: LVGL's timer pump runs every
-33 ms, `on_tick` only every 100. An anim needs an `exec_cb` (starting one without fails with "anim has
+33 ms, `on_tick` only every 100. With Bench's firmware, and so on Bench, it runs every 15 ms on the
+S3-Touch-LCD-2 and the XIAO Round Display and on each of the panel's 60 scans a second on the
+Guition, `on_tick` every 33. An anim needs an `exec_cb` (starting one without fails with "anim has
 no exec_cb"), and its `done_cb` runs only when it plays to its end, not on `stop()` or a restart. A
 `lvgl.Timer` whose `repeat_count` runs out pauses: `set { repeat_count = n }` and `resume()` run it
 again. Bench draws `Object`, `Label`, `Button`, `Arc`, `Line`, `Led` and

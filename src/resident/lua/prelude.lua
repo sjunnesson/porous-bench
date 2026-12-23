@@ -717,11 +717,12 @@ end
 -- ── the execution deadline ─────────────────────────────────────────────────
 --
 -- A board gives each dispatch (loading the app, init, one tick, one event, one chunk) 1000 ms of
--- wall-clock time. Once that's passed, the next VM instruction on its main thread raises
--- "execution deadline exceeded (1000 ms)", once, and the app carries on (Resident's
--- SandboxConfig::executionDeadlineMs). A browser runs Lua 50 to 100 times faster than a board, so
--- 1000 ms of the browser's time would let through far more than a board does. Bench counts VM
--- instructions instead: DEADLINE_INSTRUCTIONS is about 1000 ms of Lua on an ESP32-S3. Measured on
+-- wall-clock time, or what its firmware set (Resident's SandboxConfig::executionDeadlineMs: 8000 on
+-- Bench's Guition), which the host says in H.deadline_ms. Once that's passed, the next VM instruction
+-- on its main thread raises "execution deadline exceeded (1000 ms)", once, and the app carries on. A
+-- browser runs Lua 50 to 100 times faster than a board, so 1000 ms of the browser's time would let
+-- through far more than a board does. Bench counts VM instructions instead: PER_MS is about 1 ms of
+-- Lua on an ESP32-S3. Measured on
 -- an M5StickS3 (Resident PR #37), 2,000,000 instructions took ~740 ms to ~1.05 s depending on the
 -- mix, with a count hook armed that cost +87% or more. Unhooked, which is how a board runs until
 -- its deadline passes, that's ~3.6 to 5 million a second. Other chips aren't measured; the
@@ -730,13 +731,15 @@ end
 -- 1000 ms on any board.
 --
 -- Where a board's deadline can't reach, a runaway hangs the board. Bench can't hang the tab, so
--- a dispatch still running another whole deadline after its deadline passed halts the app instead,
+-- a dispatch still running another 1000 ms' worth after its deadline passed halts the app instead,
 -- and nothing of the app runs again. That covers three cases:
 -- - an app that catches the deadline error (pcall) and keeps going;
 -- - a coroutine that never yields back to the main thread, the only one the board's hook goes on;
 -- - LVGL's callbacks, which a board runs outside any dispatch.
-local DEADLINE_MS = 1000
-local DEADLINE_INSTRUCTIONS = 4000000
+local PER_MS = 4000
+local DEADLINE_MS = H.deadline_ms and H.deadline_ms() or 1000
+local DEADLINE_INSTRUCTIONS = DEADLINE_MS * PER_MS
+local HANG_MS = 1000 -- how much longer a dispatch the deadline can't stop goes on before it's halted
 local DEADLINE = "execution deadline exceeded (" .. DEADLINE_MS .. " ms)"
 local STEP = 10000 -- instructions between the hook's checks
 -- Code a board runs as Lua. Everything else here (this file, lvgl.lua) stands in for C, which a
@@ -776,8 +779,8 @@ function guard()
   if not late then
     if used < DEADLINE_INSTRUCTIONS and ms < DEADLINE_MS then return end
     -- The deadline has passed (the clock is read every STEP instructions, so a loop of slow calls
-    -- can be well past it). If the error doesn't end the dispatch, it has one more deadline's worth.
-    late, hang_used, hang_ms = true, used + DEADLINE_INSTRUCTIONS, ms + DEADLINE_MS
+    -- can be well past it). If the error doesn't end the dispatch, it has HANG_MS more.
+    late, hang_used, hang_ms = true, used + HANG_MS * PER_MS, ms + HANG_MS
   elseif used >= hang_used or ms >= hang_ms then
     halt(fired and "it caught the deadline error and kept running: a board's deadline fires once per dispatch"
       or not timed and "an LVGL callback ran on past the deadline: a board runs LVGL's callbacks outside the deadline"

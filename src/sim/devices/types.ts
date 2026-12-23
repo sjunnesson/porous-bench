@@ -70,6 +70,13 @@ export interface DeviceProfile {
   touch?: { controller: string; i2cAddress?: number };
   /** How often the board's firmware calls a Resident app's on_tick, in ms (Resident's default is 100: 10 FPS). */
   tickMs?: number;
+  /** How often the board's firmware has LVGL run its animations and draw what changed, in ms: its
+   *  lv_conf.h's LV_DEF_REFR_PERIOD (unset: LVGL's own 33, ~30 a second). A panel the chip scans
+   *  (`bus.scanHz`) has none: there Bench's firmware draws as each scan starts. */
+  lvglMs?: number;
+  /** How long the board's firmware lets one dispatch of an app run, in ms: its
+   *  SandboxConfig::executionDeadlineMs (unset: Resident's 1000). */
+  deadlineMs?: number;
   /** What Bench's firmware for this display sends on an lgfx/screen flip, so a flip costs that: the
    *  squares `tile` native pixels across drawn on since the last. Unset: the whole frame, as a
    *  sprite pushed whole. */

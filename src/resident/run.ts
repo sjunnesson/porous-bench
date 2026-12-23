@@ -133,7 +133,7 @@ export function appSketch(app: ResidentAppSource, env: ResidentEnv): Sketch {
       if (!host) return delay(100);
       host.step();
       await host.settle();
-      await delay(5);
+      await delay(host.idleMs());
     },
 
     teardown({ display }) {

@@ -1,0 +1,142 @@
+// How often a board's firmware ticks an app and runs LVGL, and how long it lets a dispatch run, are
+// numbers in its source. Bench's display profiles repeat them, and the firmware prompt names the
+// Resident they were built on: these tests compare them with firmware/, then check that apps get them.
+
+import { LuaFactory } from 'wasmoon';
+import { describe, expect, it } from 'vitest';
+import { firmwarePrompt } from '../src/resident/firmware';
+import { ResidentHost, type ResidentBoard } from '../src/resident/host';
+import { AppStore } from '../src/resident/store';
+import { Zone } from '../src/resident/zone';
+import { GENERIC_BOARDS, findBoard } from '../src/sim/boards';
+import { SimClock } from '../src/sim/clock';
+import { findDevice } from '../src/sim/devices';
+import { Display } from '../src/sim/display';
+
+const mains = import.meta.glob<string>('../firmware/*/device*/src/main.cpp', { query: '?raw', import: 'default', eager: true });
+const lvConfs = import.meta.glob<string>('../firmware/*/device*/lv_conf.h', { query: '?raw', import: 'default', eager: true });
+const inis = import.meta.glob<string>('../firmware/*/device*/platformio.ini', { query: '?raw', import: 'default', eager: true });
+
+/** Each display Bench ships firmware for, and its project. */
+const FIRMWARE: Record<string, string> = {
+  'waveshare-esp32-c6-lcd-1.47': 'c6-lcd147/device',
+  'waveshare-esp32-s3-touch-lcd-2': 's3-lcd2/device',
+  'seeed-xiao-round-display': 'xiao-round/device',
+  'guition-esp32-s3-4848s040': 'guition-4848s040/device',
+  'waveshare-epd-2.13-v4': 'epd213/device-s3',
+};
+const number = (source: string | undefined, pattern: RegExp) => {
+  const m = pattern.exec(source ?? '');
+  return m ? Number(m[1]) : undefined;
+};
+
+describe('display profiles and the firmware they stand for', () => {
+  for (const [id, path] of Object.entries(FIRMWARE)) {
+    it(`${id} ticks, draws LVGL and stops a dispatch as firmware/${path} does`, () => {
+      const profile = findDevice(id)!;
+      const main = mains[`../firmware/${path}/src/main.cpp`];
+      expect(main).toBeDefined();
+      expect(profile.tickMs).toBe(number(main, /cfg\.tickIntervalMs = (\d+)/));
+      expect(profile.deadlineMs).toBe(number(main, /cfg\.executionDeadlineMs = (\d+)/));
+      const lvgl = number(lvConfs[`../firmware/${path}/lv_conf.h`], /#define LV_DEF_REFR_PERIOD\s+(\d+)/);
+      // A scanned panel's firmware draws as each scan starts instead (lvglOnScan).
+      if (profile.bus.scanHz) {
+        expect(main).toContain('lvglOnScan()');
+        expect(profile.lvglMs).toBeUndefined();
+      } else expect(profile.lvglMs ?? 33).toBe(lvgl ?? 33);
+    });
+  }
+
+  it("names the Resident fork's commit that the firmware is built on", () => {
+    const pins = new Set(Object.values(inis).flatMap((ini) => [...ini.matchAll(/sjunnesson\/resident\.git#([0-9a-f]{40})/g)].map((m) => m[1].slice(0, 7))));
+    expect(pins.size).toBe(1);
+    const prompt = firmwarePrompt(findDevice('generic-st7789-240x240')!, findBoard(GENERIC_BOARDS[0]));
+    const named = [...prompt.matchAll(/commit `([0-9a-f]{7})`/g)].map((m) => m[1]);
+    expect(named.length).toBeGreaterThan(0);
+    expect(new Set(named)).toEqual(pins);
+  });
+});
+
+const factory = new LuaFactory();
+
+async function boot(deviceId: string, code: string) {
+  const clock = new SimClock();
+  clock.paused = true;
+  const display = new Display(findDevice(deviceId)!, clock);
+  const logs: string[] = [];
+  const board: ResidentBoard = {
+    display,
+    now: () => Math.floor(clock.now()),
+    zone: () => new Zone('Europe/Stockholm'),
+    buttons: [],
+    store: new AppStore('timing-test', false),
+    log: (_level, text) => logs.push(text),
+    telemetry: () => {},
+    publish: () => 'sent',
+  };
+  const { host, error } = await ResidentHost.boot(factory, board, { code });
+  return { host, error, clock, logs };
+}
+
+/** The sketch's loop: a pass, then as long as the host says it can wait. */
+function run(t: { host: ResidentHost; clock: SimClock }, ms: number): number {
+  let passes = 0;
+  for (const end = t.clock.now() + ms; t.clock.now() < end; passes++) {
+    t.host.step();
+    t.clock.advance(Math.max(0.25, t.host.idleMs())); // a pass takes some time, or a wait of 0 never ends
+  }
+  return passes;
+}
+
+describe("LVGL's rate", () => {
+  const MOTION = `local h = lvgl.bind("main")
+    local box, anims, timers = h.Object { w = 20, h = 20, bg_opa = 255 }, 0, 0
+    box:Anim { start_value = 0, end_value = 100000, duration = 100000, run = true, exec_cb = function() anims = anims + 1 end }
+    lvgl.Timer { period = 33, cb = function() timers = timers + 1 end }
+    function on_tick(ctx) if ctx.time_ms >= 3000 and not done then done = true log.info(anims .. " " .. timers) end end`;
+  const rates = async (id: string) => {
+    const t = await boot(id, MOTION);
+    expect(t.error).toBeUndefined();
+    const passes = run(t, 3200);
+    t.host.close();
+    const [anims, timers] = t.logs[0].split(' ').map((n) => Number(n) / 3);
+    return { anims, timers, passes };
+  };
+
+  it('is the firmware\'s: ~66 a second on the S3 and the XIAO, every scan on the Guition, 30 elsewhere', async () => {
+    for (const [id, low, high] of [
+      ['waveshare-esp32-s3-touch-lcd-2', 62, 67], // 65.6 measured on the board
+      ['seeed-xiao-round-display', 62, 67],
+      ['guition-esp32-s3-4848s040', 58.5, 60.5], // 59 measured
+      ['m5stickc-plus2', 28, 31],
+    ] as const) {
+      const { anims } = await rates(id);
+      expect(anims, id).toBeGreaterThanOrEqual(low);
+      expect(anims, id).toBeLessThanOrEqual(high);
+    }
+  });
+
+  it("brings a 33 ms lvgl.Timer round on every second scan of the Guition's panel", async () => {
+    expect((await rates('guition-esp32-s3-4848s040')).timers).toBeCloseTo(30, 0);
+  });
+
+  it('waits between passes: LVGL with nothing to draw, or an app that has halted, never spins', async () => {
+    for (const id of ['waveshare-esp32-s3-touch-lcd-2', 'guition-esp32-s3-4848s040']) {
+      const still = await boot(id, 'local h = lvgl.bind("main") function on_tick() end');
+      expect(run(still, 1000), id).toBeLessThan(400);
+      still.host.close();
+      expect(still.host.idleMs()).toBe(5);
+    }
+  });
+});
+
+describe("a dispatch's deadline", () => {
+  it("is the firmware's: 8000 ms on the Guition, Resident's 1000 elsewhere", async () => {
+    const spin = (n: number) => `function init() for i = 1, ${n} do end log.info("done") end`;
+    const long = await boot('guition-esp32-s3-4848s040', spin(30_000_000));
+    expect(long.error).toBeUndefined();
+    expect(long.logs).toEqual(['done']);
+    expect((await boot('guition-esp32-s3-4848s040', spin(33_000_000))).error).toBe('execution deadline exceeded (8000 ms)');
+    expect((await boot('waveshare-esp32-s3-touch-lcd-2', spin(30_000_000))).error).toBe('execution deadline exceeded (1000 ms)');
+  });
+});

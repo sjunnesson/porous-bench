@@ -2,8 +2,8 @@
 -- display-bind contract) over a JS widget tree and renderer. Loaded on the first lvgl.bind().
 --
 -- Like the device, animations and timers are NOT driven by on_tick: LVGL's own timer pump runs
--- every LV_DEF_REFR_PERIOD (33 ms on the reference board) and calls Anim exec_cb / Timer cb from
--- there, so motion is ~30 fps while on_tick stays at 10. Anim values follow lv_anim.c: integer
+-- every LV_DEF_REFR_PERIOD (33 ms on the reference board; the host passes the board's own) and calls
+-- Anim exec_cb / Timer cb from there, so motion is ~30 fps while on_tick stays at 10. Anim values follow lv_anim.c: integer
 -- steps, the same path curves, delay, playback, repeat and early_apply.
 --
 -- Chunk args: P (private bridge into host.ts), M (the module table to fill).

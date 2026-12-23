@@ -102,8 +102,13 @@ interface Api {
 const RING = 7;
 /** Resident's default on_tick interval; a device profile's tickMs overrides it, as its firmware does (Bench's colour boards tick at 33). */
 const TICK_MS = 100;
-/** LV_DEF_REFR_PERIOD on the reference board: LVGL's anim timer and display refresh run this often. */
+/** LVGL's own LV_DEF_REFR_PERIOD: its anim timer and display refresh run this often, unless the
+ *  profile says what its firmware set (lvglMs), or that it draws as the panel's scan starts (bus.scanHz). */
 const LV_PERIOD_MS = 33;
+/** Resident's default executionDeadlineMs; a device profile's deadlineMs overrides it, as its firmware does. */
+const DEADLINE_MS = 1000;
+/** The longest the loop waits between passes: how soon it notices a press, a touch or a sensor. */
+const PASS_MS = 5;
 /** The most an event's JSON may be, incoming or sent, in bytes, as the board takes it. */
 const EVENT_JSON_MAX = 1023;
 /**
@@ -152,6 +157,10 @@ export class ResidentHost {
   private owner: 'lgfx' | 'lvgl' | null = null;
   private lv: LvglScreen | null = null;
   private lastLvRefresh = -Infinity;
+  /** When LVGL's anim timer last came due, in the app's ms (as lvgl.lua keeps it), and on a scanned
+   *  panel the scan it last drew at. */
+  private lastLvAnim: number | null = null;
+  private lastScan = -1;
   closed = false;
 
   private constructor(
@@ -239,14 +248,45 @@ export class ResidentHost {
   }
 
   /**
-   * LVGL's own timer handler: animations and lvgl.Timers every LV_DEF_REFR_PERIOD, then a refresh
-   * of whatever changed. It runs between ticks, so Anim motion is ~30 fps while on_tick stays at 10.
+   * How long the loop can wait before its next pass, in ms: until the tick or LVGL comes due, and
+   * never more than PASS_MS. Waiting PASS_MS every time made a period of 15 come round every 18.
+   */
+  idleMs(): number {
+    if (this.closed) return PASS_MS;
+    const now = this.board.now();
+    const { bus, tickMs } = this.board.display.profile;
+    let due = Math.min(now + PASS_MS, this.lastTick + (tickMs ?? TICK_MS));
+    if (this.lv && bus.scanHz) due = Math.min(due, ((this.lastScan + 1) * 1000) / bus.scanHz);
+    else if (this.lv && this.lastLvAnim !== null) due = Math.min(due, this.loadedAt + this.lastLvAnim + this.lvPeriod);
+    return Math.max(0, due - now);
+  }
+
+  private get lvPeriod(): number {
+    return this.board.display.profile.lvglMs ?? LV_PERIOD_MS;
+  }
+
+  /**
+   * LVGL's own timer handler: animations every LV_DEF_REFR_PERIOD and lvgl.Timers on their own, then
+   * a refresh of whatever changed. It runs between ticks, so Anim motion is smoother than on_tick. On
+   * a panel the chip scans, Bench's firmware does all of it once as each scan starts (lvglOnScan in
+   * the Guition's main.cpp), and by the scan's own time, so a 33 ms timer comes on every second one.
    */
   private pumpLvgl(now: number) {
-    const err = this.api.lv_pump(this.timeMs, LV_PERIOD_MS);
+    const { scanHz } = this.board.display.profile.bus;
+    let at = this.timeMs;
+    let period = this.lvPeriod;
+    if (scanHz) {
+      const scan = Math.floor((now * scanHz) / 1000);
+      if (scan === this.lastScan) return;
+      this.lastScan = scan;
+      at = Math.max(0, Math.floor((scan * 1000) / scanHz - this.loadedAt));
+      period = 0;
+    }
+    if (this.lastLvAnim === null || at - this.lastLvAnim >= period) this.lastLvAnim = at;
+    const err = this.api.lv_pump(at, period);
     if (err) this.reportError(err, true);
     const lv = this.lv!;
-    if (this.owner !== 'lvgl' || !lv.dirty || now - this.lastLvRefresh < LV_PERIOD_MS) return;
+    if (this.owner !== 'lvgl' || !lv.dirty || now - this.lastLvRefresh < period) return;
     this.lastLvRefresh = now;
     if (lv.refresh()) this.track(this.board.display.show());
   }
@@ -559,6 +599,8 @@ export class ResidentHost {
       millis: () => Math.floor(b.now()),
       /** The browser's own clock, for the execution deadline (prelude.lua). */
       clock: () => performance.now(),
+      /** How long the board's firmware gives a dispatch. */
+      deadline_ms: () => d.profile.deadlineMs ?? DEADLINE_MS,
       flip: () => this.present(),
 
       // lgfx
