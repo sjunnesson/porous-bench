@@ -52,6 +52,7 @@ static int s_rotation = 0;
 static uint16_t* s_fb = nullptr;     // the frame being scanned, once found (findFrameBuffer)
 static int s_frames = 1;
 static const uint16_t* volatile s_shown = nullptr;   // the frame show() last named: on the glass, or about to be
+static volatile bool s_showing = false;  // in show(): the driver calls onFrameRead from there too, where no frame has ended
 static const uint16_t* volatile s_scanned = nullptr; // the frame the refill interrupt is reading
 static uint16_t* s_strip = nullptr;  // WIDTH x STRIP pixels for draw_bitmap, only if the frame wasn't found
 
@@ -193,7 +194,6 @@ static bool IRAM_ATTR onScan(esp_lcd_panel_handle_t, esp_lcd_rgb_panel_event_dat
 // The refill interrupt has copied the last rows of a frame out, and takes the next frame's from
 // whichever show() named last: the one it was reading is free to draw into.
 static volatile uint32_t s_latches = 0;
-static volatile bool s_showing = false;  // the driver also calls this from show() itself, where no frame has ended
 static bool IRAM_ATTR onFrameRead(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t*, void*) {
   if (s_showing) return false;
   s_scanned = s_shown;
