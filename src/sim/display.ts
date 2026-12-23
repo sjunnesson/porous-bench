@@ -3,6 +3,7 @@ import type { DeviceProfile, Tech } from './devices/types';
 import { Framebuffer, type Rect } from './framebuffer';
 import { Gfx } from './gfx';
 import { createPanel, type Panel } from './panels/panel';
+import type { AppWork } from './boardspeed';
 import { TouchScreen } from './touchscreen';
 
 export type RefreshMode = 'auto' | 'full' | 'partial';
@@ -27,6 +28,9 @@ export class Display extends Gfx {
   /** The touch panel over the glass, when the module has one. */
   readonly touch: TouchScreen | null;
   readonly stats: DisplayStats = { shows: 0, bytes: 0, busMs: 0, refreshMs: 0, fullRefreshes: 0 };
+  /** The app's own Lua instructions and drawing calls so far, and whether LVGL has the screen, as the
+   *  Resident host counts them. */
+  readonly app = { instructions: 0, calls: 0, lvgl: false };
   private partialsSinceFull = 0;
   private everRefreshed = false;
   /** When the bus is free again: a flip shown while another is still being sent waits its turn, as
@@ -69,6 +73,10 @@ export class Display extends Gfx {
   /** An e-paper refresh is running (the panel's BUSY line). */
   refreshing(): boolean {
     return this.epaperRun !== null;
+  }
+  /** What the app on it has done so far, for an estimate of a real board's speed (boardspeed.ts). */
+  work(): AppWork {
+    return { instructions: this.app.instructions, calls: this.app.calls, pixels: this.fb.drawn };
   }
   /** Mark the whole frame changed, so the next show() sends every pixel (a full-frame blit). */
   invalidate(): void {

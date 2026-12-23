@@ -94,6 +94,8 @@ interface Api {
   call(name: string, timeMs: number, arg?: unknown): string | null;
   lv_pump(timeMs: number, period: number): string | null;
   frame(timeMs: number): string | null;
+  /** The app's own Lua instructions so far. */
+  work(): number;
   /** The app ran on where a board's deadline can't stop it, so a board would hang: it's halted (see prelude.lua). */
   halted(): boolean;
 }
@@ -107,6 +109,8 @@ const TICK_MS = 100;
 const LV_PERIOD_MS = 33;
 /** Resident's default executionDeadlineMs; a device profile's deadlineMs overrides it, as its firmware does. */
 const DEADLINE_MS = 1000;
+/** The bridge's functions that draw for `lgfx` and `screen`. */
+const DRAWS = /^(lg_(fill|draw|push|print)|sc_(clear|text|fill|rect|line|tri|pixel|qr))/;
 /** The longest the loop waits between passes: how soon it notices a press, a touch or a sensor. */
 const PASS_MS = 5;
 /** The most an event's JSON may be, incoming or sent, in bytes, as the board takes it. */
@@ -185,7 +189,16 @@ export class ResidentHost {
     engine.global.setMemoryMax(LUA_HEAP_MAX);
     const host = new ResidentHost(engine, board);
     board.display.clearClipRect(); // the last app's clip, as Resident's app reset clears it
-    engine.global.set('__ss_host', host.bridge());
+    const bridge = host.bridge() as Record<string, unknown>;
+    // Each of the app's drawing calls is one on a board too, however many shapes it's drawn with here.
+    for (const [name, fn] of Object.entries(bridge)) {
+      if (!DRAWS.test(name)) continue;
+      bridge[name] = (...args: unknown[]) => {
+        board.display.app.calls++;
+        return (fn as (...a: unknown[]) => unknown)(...args);
+      };
+    }
+    engine.global.set('__ss_host', bridge);
     engine.global.set('__ss_datetime_src', datetimeSrc);
     engine.global.set('__ss_lvgl_src', lvglSrc);
     host.api = engine.doStringSync(preludeSrc) as Api;
@@ -245,6 +258,10 @@ export class ResidentHost {
     // leds.on_frame: the LED driver's own frame timer, between ticks too.
     const frameErr = this.api.frame(this.timeMs);
     if (frameErr) this.reportError(frameErr, true);
+    if (this.closed) return;
+    const { app } = this.board.display;
+    app.instructions = this.api.work();
+    app.lvgl = this.owner === 'lvgl';
   }
 
   /**

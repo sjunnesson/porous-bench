@@ -8,13 +8,15 @@ import { firmwarePrompt } from '../src/resident/firmware';
 import { ResidentHost, type ResidentBoard } from '../src/resident/host';
 import { AppStore } from '../src/resident/store';
 import { Zone } from '../src/resident/zone';
-import { GENERIC_BOARDS, findBoard } from '../src/sim/boards';
+import { boardsFor, GENERIC_BOARDS, findBoard } from '../src/sim/boards';
+import { boardFps, workMs } from '../src/sim/boardspeed';
 import { SimClock } from '../src/sim/clock';
 import { findDevice } from '../src/sim/devices';
 import { Display } from '../src/sim/display';
 
 const mains = import.meta.glob<string>('../firmware/*/device*/src/main.cpp', { query: '?raw', import: 'default', eager: true });
 const lvConfs = import.meta.glob<string>('../firmware/*/device*/lv_conf.h', { query: '?raw', import: 'default', eager: true });
+const copies = import.meta.glob<string>('../firmware/*/device/lib/drivers/src/{BootGuard,KeepConnecting,TlsInPsram}.h', { query: '?raw', import: 'default', eager: true });
 const inis = import.meta.glob<string>('../firmware/*/device*/platformio.ini', { query: '?raw', import: 'default', eager: true });
 
 /** Each display Bench ships firmware for, and its project. */
@@ -101,7 +103,7 @@ async function boot(deviceId: string, code: string) {
     publish: () => 'sent',
   };
   const { host, error } = await ResidentHost.boot(factory, board, { code });
-  return { host, error, clock, logs };
+  return { host, error, clock, logs, display };
 }
 
 /** The sketch's loop: a pass, then as long as the host says it can wait. */
@@ -113,6 +115,71 @@ function run(t: { host: ResidentHost; clock: SimClock }, ms: number): number {
   }
   return passes;
 }
+
+describe('what every board shares', () => {
+  it('is the same file on each, and every board that stays on the relay uses it', () => {
+    const texts = new Map<string, Set<string>>();
+    for (const [path, text] of Object.entries(copies)) {
+      const name = path.split('/').pop()!;
+      texts.set(name, (texts.get(name) ?? new Set()).add(text));
+    }
+    expect([...texts.keys()].sort()).toEqual(['BootGuard.h', 'KeepConnecting.h', 'TlsInPsram.h']);
+    for (const [name, versions] of texts) expect(versions.size, `${name} differs between boards`).toBe(1);
+    for (const path of [...Object.values(FIRMWARE), 'epd213/device', 'epd213/device-lvgl']) {
+      expect(mains[`../firmware/${path}/src/main.cpp`], path).toContain('KeepConnecting::loop(sandbox);');
+    }
+  });
+});
+
+describe("the estimate of a board's speed", () => {
+  const C6 = 'waveshare-esp32-c6-lcd-1.47';
+  const S3 = 'waveshare-esp32-s3-touch-lcd-2';
+  const speedOf = (id: string) => boardsFor(findDevice(id)!)[0].speed!;
+
+  it('is there for every colour display Bench has measured firmware for, and no other', () => {
+    for (const [id, path] of Object.entries(FIRMWARE)) expect(!!speedOf(id), id).toBe(path !== 'epd213/device-s3');
+    expect(speedOf('m5stickc-plus2')).toBeUndefined();
+  });
+
+  it("comes within a quarter of what the C6's flames took on the board, where Bench showed 30 fps", () => {
+    // What Bench counts of each a tick; the board's time, less what its fills took before 2026-10-27.
+    const first = workMs(speedOf(C6), { instructions: 30_900, calls: 488, pixels: 189_200 }, 30.6);
+    expect(Math.abs(first / 84 - 1)).toBeLessThan(0.25);
+    const second = workMs(speedOf(C6), { instructions: 23_400, calls: 183, pixels: 76_400 }, 30.6);
+    expect(Math.abs(second / 57.8 - 1)).toBeLessThan(0.1);
+    expect(boardFps(30, second, 33.3)).toBeCloseTo(17, 0);
+    // The one of 2026-10-27 holds the 33 ms tick.
+    expect(workMs(speedOf(C6), { instructions: 13_900, calls: 163, pixels: 17_000 }, 5.7)).toBeLessThan(33);
+    expect(boardFps(30, 20, 33.3)).toBe(30); // it keeps up
+    expect(boardFps(30, 36, 33.3, 60)).toBe(20); // a scanned panel shows a frame for whole scans: three
+  });
+
+  it("counts the app's own Lua, each drawing call once and each pixel, not what stands in for C", async () => {
+    const t = await boot(S3, `local g = lgfx.bind("main")
+      local image = string.rep("ab", 400)
+      function on_tick()
+        for i = 1, 50000 do end
+        for i = 1, 100 do g:fillRect(0, 0, 10, 2, 0xFF0000) end
+        g:pushImage(0, 0, 20, 20, image)
+        g:flip()
+      end`);
+    const before = t.display.work();
+    t.clock.advance(33);
+    t.host.step();
+    const work = t.display.work();
+    expect(work.calls - before.calls).toBe(101);
+    expect(work.pixels - before.pixels).toBe(100 * 20 + 400);
+    expect(work.instructions - before.instructions).toBeGreaterThan(48_000);
+    expect(work.instructions - before.instructions).toBeLessThan(54_000);
+    expect(t.display.app.lvgl).toBe(false);
+  });
+
+  it("says when LVGL has the screen, whose drawing it can't count", async () => {
+    const t = await boot(S3, 'local h = lvgl.bind("main") function on_tick() end');
+    t.host.step();
+    expect(t.display.app.lvgl).toBe(true);
+  });
+});
 
 describe("LVGL's rate", () => {
   const MOTION = `local h = lvgl.bind("main")

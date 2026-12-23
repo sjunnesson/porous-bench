@@ -75,6 +75,10 @@ counts page views with Vercel Web Analytics: no cookies, and nothing about your 
 - **Real constraints.** `show()` takes as long as pushing the changed pixels over the real SPI or
   I2C bus, so frame rates are honest (≈40 fps ceiling on a 400 kHz I2C OLED). E-paper refreshes take
   as long as on the real board (1.9 s full, 0.2 s partial), flash on a full refresh and leave ghosting after partial ones.
+- **How fast it would run for real.** A browser runs Lua 50 to 100 times faster than a board. For apps drawn
+  with `lgfx` or `screen` on the boards Bench ships colour firmware for, the status bar says whether the
+  real board keeps up, or about how many frames a second it would manage (within a quarter; LVGL apps get
+  no estimate).
 - **One kind of app: Lua, the Resident way.** `init`, `on_tick` at 10 FPS, `on_event`, drawing with
   `lgfx`. Resident apps run unmodified, and Bench adds drivers for the hardware on its desk.
 - **Outputs.** Display modules, or addressable LEDs: a WS2812B strip (8–144 LEDs), a ring (12, 16,

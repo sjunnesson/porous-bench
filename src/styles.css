@@ -422,6 +422,10 @@ details.raw p.hex {
 .statusbar .link {
   margin-left: auto;
 }
+/* The app asks more of the real board than it has. */
+.statusbar .slow {
+  color: var(--now);
+}
 
 .error-overlay {
   position: absolute;

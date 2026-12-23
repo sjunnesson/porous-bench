@@ -741,7 +741,9 @@ local DEADLINE_MS = H.deadline_ms and H.deadline_ms() or 1000
 local DEADLINE_INSTRUCTIONS = DEADLINE_MS * PER_MS
 local HANG_MS = 1000 -- how much longer a dispatch the deadline can't stop goes on before it's halted
 local DEADLINE = "execution deadline exceeded (" .. DEADLINE_MS .. " ms)"
-local STEP = 10000 -- instructions between the hook's checks
+local STEP = 1000 -- instructions between the hook's checks
+local COUNTED = STEP - 40 -- of those, the app's: the hook's own run counts too (40 of them, measured)
+local own = 0 -- the app's own instructions so far, not what stands in for C (api.work)
 -- Code a board runs as Lua. Everything else here (this file, lvgl.lua) stands in for C, which a
 -- board's hook can't interrupt.
 local LUA_ON_BOARD = { ["=app"] = true, ["=chunk"] = true, ["=datetime"] = true }
@@ -770,11 +772,13 @@ end
 -- The hook: every STEP instructions on each thread, or every instruction on the dispatcher once
 -- the deadline has passed (urgent) and the error waits to land in the app's own code.
 function guard()
-  if getinfo(2, "f").func == run then return end -- run's own bookkeeping, once the app returned
+  local at = getinfo(2, "Sf")
+  if at.func == run then return end -- run's own bookkeeping, once the app returned
   if halted then error(halt_msg, 0) end
   local co = co_running()
   local each = urgent and co == dispatcher
-  used = used + (each and 1 or STEP)
+  used = used + (each and 1 or COUNTED)
+  if not each and LUA_ON_BOARD[at.source] then own = own + COUNTED end
   local ms = each and 0 or clock() - started
   if not late then
     if used < DEADLINE_INSTRUCTIONS and ms < DEADLINE_MS then return end
@@ -796,7 +800,7 @@ function guard()
     end
     return
   end
-  if not LUA_ON_BOARD[getinfo(2, "S").source] then
+  if not LUA_ON_BOARD[at.source] then
     -- Bench's own Lua, standing in for a C call: on a board the hook lands after it returns.
     if not urgent then
       urgent = true
@@ -808,9 +812,9 @@ function guard()
   sethook(guard, "", STEP)
   -- Where luaL_error puts it from inside a hook: the running function's caller, if that's Lua.
   local caller = getinfo(3, "Sl")
-  local at = caller and LUA_ON_BOARD[caller.source] and caller.currentline > 0
+  local place = caller and LUA_ON_BOARD[caller.source] and caller.currentline > 0
     and caller.short_src .. ":" .. caller.currentline .. ": " or ""
-  error(at .. DEADLINE, 0)
+  error(place .. DEADLINE, 0)
 end
 
 local function hooked(fname, ...)
@@ -890,6 +894,8 @@ end
 
 function api.has(name) return lifecycle[name] ~= nil end
 function api.halted() return halted end
+-- The app's own instructions so far, to the nearest STEP a dispatch (what a board would spend on them).
+function api.work() return own end
 
 -- leds.on_frame's timer, called on every pass of the host loop.
 function api.frame(time_ms)

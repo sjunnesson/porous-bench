@@ -1,6 +1,7 @@
 import { lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorKind, track } from '../analytics';
 import type { Board } from '../sim/boards';
+import { type AppWork, boardFps, workMs } from '../sim/boardspeed';
 import type { SimClock } from '../sim/clock';
 import { canvasToNative, fitZoom, PanelRenderer, type ViewOptions } from '../sim/renderer';
 import type { SketchRun } from '../sim/runner';
@@ -41,14 +42,20 @@ interface Stats {
   fps: number;
   busPct: number;
   frameKB: number;
+  /** About how the app would do on the real board: its frames a second there, and how much of the
+   *  board's time it asks for (1: all of it). Null: Bench can't say. */
+  board: { fps: number; load: number } | null;
 }
+
+/** The estimate looks this many half seconds back, so one heavy tick doesn't move it. */
+const ESTIMATE_OVER = 4;
 
 export function DeviceView({ run, clock, board, view, error, onDropApp, onViewFailed, notice, onDismiss }: Props) {
   const [dragOver, setDragOver] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [avail, setAvail] = useState({ w: 600, h: 600 });
-  const [stats, setStats] = useState<Stats>({ fps: 0, busPct: 0, frameKB: 0 });
+  const [stats, setStats] = useState<Stats>({ fps: 0, busPct: 0, frameKB: 0, board: null });
   const [simTime, setSimTime] = useState(0);
   const device = run.device;
   const renderer = useMemo(() => new PanelRenderer(device), [device]);
@@ -113,9 +120,28 @@ export function DeviceView({ run, clock, board, view, error, onDropApp, onViewFa
 
   // Frame rate and bus load, measured in simulated time.
   useEffect(() => {
-    setStats({ fps: 0, busPct: 0, frameKB: 0 });
+    setStats({ fps: 0, busPct: 0, frameKB: 0, board: null });
     setSimTime(0);
     let prev = { t: clock.now(), ...run.display.stats };
+    const past: { t: number; shows: number; busMs: number; work: AppWork }[] = [];
+    const estimate = (now: (typeof past)[number]): Stats['board'] => {
+      if (!board.speed || run.display.app.lvgl || run.display.tech === 'epaper') {
+        past.length = 0;
+        return null;
+      }
+      past.push(now);
+      if (past.length <= ESTIMATE_OVER) return null; // booting: init's work isn't the app's pace
+      const then = past.shift()!;
+      const ms = now.t - then.t;
+      if (ms <= 0) return null;
+      const work = {
+        instructions: now.work.instructions - then.work.instructions,
+        calls: now.work.calls - then.work.calls,
+        pixels: now.work.pixels - then.work.pixels,
+      };
+      const boardMs = workMs(board.speed, work, now.busMs - then.busMs);
+      return { fps: boardFps(((now.shows - then.shows) * 1000) / ms, boardMs, ms, device.bus.scanHz), load: boardMs / ms };
+    };
     const id = setInterval(() => {
       const t = clock.now();
       const s = run.display.stats;
@@ -126,13 +152,14 @@ export function DeviceView({ run, clock, board, view, error, onDropApp, onViewFa
           fps: (shows * 1000) / dt,
           busPct: (100 * (s.busMs - prev.busMs)) / dt,
           frameKB: shows ? (s.bytes - prev.bytes) / shows / 1024 : 0,
+          board: estimate({ t, shows: s.shows, busMs: s.busMs, work: run.display.work() }),
         });
       }
       setSimTime(run.millis());
       prev = { t, ...s };
     }, 500);
     return () => clearInterval(id);
-  }, [run, clock]);
+  }, [run, clock, board, device]);
 
   const screenshot = () => {
     if (wiringMode) {
@@ -236,6 +263,14 @@ export function DeviceView({ run, clock, board, view, error, onDropApp, onViewFa
       </div>
       <div className="statusbar">
         <span title="Frames pushed per second (simulated time)">{stats.fps.toFixed(0)} fps</span>
+        {stats.board && stats.board.load > 0.005 && (
+          <span
+            className={stats.board.load > 1 ? 'slow' : undefined}
+            title={`Estimated for the real board from what the app does: its Lua, its drawing and sending the frames would take about ${Math.round(stats.board.load * 100)}% of the board's time. Give or take a quarter; more on an ESP32-C6 for an app full of decimals, sin() or sqrt().`}
+          >
+            {stats.board.load > 0.85 ? `≈${stats.board.fps.toFixed(0)} fps on the board` : 'keeps up on the board'}
+          </span>
+        )}
         <span title="Share of time the display bus is busy">bus {Math.min(100, stats.busPct).toFixed(0)}%</span>
         <span title="Average bytes per show()">{stats.frameKB.toFixed(1)} KB/frame</span>
         <span>{busLabel}</span>
