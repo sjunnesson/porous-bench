@@ -57,6 +57,32 @@ describe('display profiles and the firmware they stand for', () => {
   });
 });
 
+describe("the firmware's libraries", () => {
+  it('are pinned exactly, the same in every project: a range gives each board whatever was newest when it was built', () => {
+    const versions = new Map<string, Set<string>>();
+    for (const [path, ini] of Object.entries(inis)) {
+      for (const line of ini.split('\n')) {
+        const dep = /^\s+([\w-]+\/[\w -]+?)\s*(?:@\s*(.+?))?\s*$/.exec(line);
+        if (!dep) continue;
+        expect(dep[2], `${dep[1]} in ${path}`).toMatch(/^\d+\.\d+\.\d+$/);
+        versions.set(dep[1], (versions.get(dep[1]) ?? new Set()).add(dep[2]));
+      }
+    }
+    expect(versions.size).toBeGreaterThan(8);
+    // Adafruit's display libraries ask for GFX, and GFX for BusIO, by name alone: listed after them, the
+    // newest is installed as well as the pinned one.
+    for (const [path, ini] of Object.entries(inis)) {
+      const at = [/adafruit\/Adafruit BusIO@/, /adafruit\/Adafruit GFX Library@/, /adafruit\/Adafruit (?!BusIO|GFX)/].map((p) => ini.search(p));
+      expect(at[0], path).toBeGreaterThan(0);
+      expect(at[1], path).toBeGreaterThan(at[0]);
+      if (at[2] >= 0) expect(at[2], path).toBeGreaterThan(at[1]);
+    }
+    // Stage 2 is on Resident 0.14.0, which takes Courier 0.10; the drivers' projects are on 0.12.
+    versions.delete('inanimate/courier');
+    for (const [name, used] of versions) expect([...used], name).toHaveLength(1);
+  });
+});
+
 const factory = new LuaFactory();
 
 async function boot(deviceId: string, code: string) {
