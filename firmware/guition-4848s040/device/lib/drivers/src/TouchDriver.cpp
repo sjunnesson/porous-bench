@@ -16,10 +16,14 @@ static constexpr uint16_t REG_POINT1 = 0x8150;   // x low, x high, y low, y high
 
 void TouchDriver::begin() {
   Bus::begin();
+  if (!look()) Serial.printf("[touch] GT911 at 0x%02X on SDA %d, SCL %d: NO ANSWER, asked again every second\n", ADDR, Bus::PIN_SDA, Bus::PIN_SCL);
+}
+
+bool TouchDriver::look() {
   uint8_t id[4] = {0};
   _found = Bus::readRegs(ADDR, REG_PRODUCT, id, 4);
-  Serial.printf("[touch] GT911 at 0x%02X on SDA %d, SCL %d: %s%.4s\n", ADDR, Bus::PIN_SDA, Bus::PIN_SCL,
-                _found ? "product " : "NO ANSWER", _found ? (const char*)id : "");
+  if (_found) Serial.printf("[touch] GT911 at 0x%02X on SDA %d, SCL %d: product %.4s\n", ADDR, Bus::PIN_SDA, Bus::PIN_SCL, (const char*)id);
+  return _found;
 }
 
 void TouchDriver::send(const char* event) {
@@ -32,8 +36,9 @@ void TouchDriver::send(const char* event) {
 
 void TouchDriver::update() {
   uint32_t now = millis();
-  if (!_found || now - _lastPoll < POLL_MS) return;
+  if (now - _lastPoll < (_found ? POLL_MS : LOOK_MS)) return;
   _lastPoll = now;
+  if (!_found && !look()) return;
 
   uint8_t status = 0;
   if (!Bus::readRegs(ADDR, REG_STATUS, &status, 1)) return;

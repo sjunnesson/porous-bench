@@ -37,12 +37,16 @@ public:
 private:
   static constexpr uint8_t ADDR = 0x5D;
   static constexpr uint32_t POLL_MS = 10;
+  // A chip that missed its first question (it was still starting, or the bus was disturbed) is asked again
+  // this often: touch was dead until a restart.
+  static constexpr uint32_t LOOK_MS = 1000;
   static constexpr uint32_t TAP_MS = 500;
   static constexpr int TAP_PX = 10;
   // A finger with no fresh report for this long has gone: a release whose
   // report was missed doesn't leave a touch held for good.
   static constexpr uint32_t STALE_MS = 200;
 
+  bool look();
   void send(const char* event);
   int read(lua_State* L);
   int isPressed(lua_State* L);

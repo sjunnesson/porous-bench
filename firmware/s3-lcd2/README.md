@@ -105,7 +105,8 @@ Brought up and tested on hardware 2026-10-12: device type `s3-lcd2`, firmware `s
   an NVS blob by default. NVS here is 20 KB and also holds Wi-Fi and the `store` module, so a 17.6 KB
   app failed to save (`persist_too_big`, nothing on screen) and a reboot brought back an older,
   smaller one. `AppStore.h` keeps the app as `/app.lua` on the 12 MB LittleFS partition instead
-  (formatted on first boot, Wi-Fi untouched), logging `[store] app saved/loaded: N bytes`.
+  (formatted on first boot, Wi-Fi untouched), logging `[store] app saved/loaded: N bytes`. A new app is
+  written beside the old one and takes its place whole.
 - **Battery:** GPIO5 (ADC1 channel 4) through a divider; stage 1 shows the pin's millivolts, and
   there's no driver for it.
 - **Wi-Fi:** the factory firmware left a saved network (`WSTEST`); WiFiManager tried it for 20 s, then

@@ -29,14 +29,20 @@ public:
     return nvs;
   }
 
+  // The new app is written to a file beside the old one and takes its place whole: written over it, a
+  // power cut or a full flash halfway left neither.
   bool save(const char* source, size_t len) override {
     if (!_fs) return NvsPersistentStore::save(source, len);
-    File f = LittleFS.open(PATH, "w");
-    if (!f) return false;
-    bool ok = f.write((const uint8_t*)source, len) == len;
+    File f = LittleFS.open(NEXT, "w");
+    bool ok = f && f.write((const uint8_t*)source, len) == len;
+    f.close();  // writes the last of it, and doesn't say how that went:
+    f = LittleFS.open(NEXT, "r");
+    ok = ok && f && f.size() == len;
     f.close();
+    ok = ok && LittleFS.rename(NEXT, PATH);
     if (ok) NvsPersistentStore::clear();  // an older copy in NVS would only confuse a fallback
-    Serial.printf("[store] app saved: %u bytes\n", (unsigned)len);
+    else LittleFS.remove(NEXT);
+    Serial.printf("[store] app %s: %u bytes\n", ok ? "saved" : "NOT saved, the one before is kept", (unsigned)len);
     return ok;
   }
 
@@ -44,7 +50,7 @@ public:
     if (BootGuard::holding()) return String();  // it keeps crashing the board: BootGuard.h
     if (_fs && LittleFS.exists(PATH)) {
       File f = LittleFS.open(PATH, "r");
-      String s = f.readString();
+      String s = whole(f);
       f.close();
       Serial.printf("[store] app loaded: %u bytes\n", (unsigned)s.length());
       return s;
@@ -53,11 +59,27 @@ public:
   }
 
   void clear() override {
-    if (_fs) LittleFS.remove(PATH);
+    if (_fs) LittleFS.remove(PATH), LittleFS.remove(NEXT);  // NEXT: left by a power cut during a save
     NvsPersistentStore::clear();
   }
 
 private:
   static constexpr const char* PATH = "/app.lua";
+  static constexpr const char* NEXT = "/app.new";
+
+  // A file in one go, or nothing. Its own readString goes a byte at a time, and asks for more memory every
+  // 16 of them.
+  static String whole(File& f) {
+    String s;
+    const size_t len = f.size();
+    if (!s.reserve(len)) return s;
+    char part[256];
+    while (s.length() < len) {
+      const size_t got = f.readBytes(part, min(sizeof(part), len - s.length()));
+      if (!got || !s.concat(part, got)) return String();
+    }
+    return s;
+  }
+
   bool _fs = false;
 };
