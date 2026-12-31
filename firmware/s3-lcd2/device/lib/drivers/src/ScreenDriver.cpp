@@ -187,12 +187,15 @@ int ScreenDriver::qr(lua_State* L) {
   int scale = max(1, (int)luaL_optinteger(L, 4, 4));
   uint16_t c = colourArgs(L, 5, 0);
 
-  static uint8_t buf[512];  // enough for version 10 (~407 bytes)
+  // The bytes versions 3 to 10 hold. The library never says no: it draws a longer text as a code that can't
+  // be read, and from 70 bytes at version 3 it writes past the end of its own memory.
+  static const uint16_t HOLDS[] = {53, 78, 106, 134, 154, 192, 230, 271};
+  const size_t length = strlen(str);
+  uint8_t version = 3;
+  while (version <= 10 && length > HOLDS[version - 3]) version++;
+  if (version > 10) return luaL_error(L, "screen.qr: text too long for QR v10");
   QRCode code;
-  int8_t result = -1;
-  for (uint8_t version = 3; version <= 10 && result != 0; version++)
-    result = qrcode_initText(&code, buf, version, ECC_LOW, str);
-  if (result != 0) return luaL_error(L, "screen.qr: text too long for QR v10");
+  qrcode_initText(&code, (uint8_t*)lua_newuserdatauv(L, qrcode_getBufferSize(version), 0), version, ECC_LOW, str);
 
   for (uint8_t py = 0; py < code.size; py++)
     for (uint8_t px = 0; px < code.size; px++)
