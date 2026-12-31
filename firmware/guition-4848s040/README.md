@@ -194,7 +194,7 @@ boot countdown, a touch anywhere loads the saved app now and a long one forgets 
   and RST aren't wired, so the address is whatever the board's straps make it and the chip is
   polled every 10 ms: status at 0x814E (bit 7: report ready, bits 0-3: fingers), the first finger
   at 0x8150, and 0 written back to hand the buffer over. A touch with no report for 200 ms counts as
-  released.
+  released. A chip that doesn't answer at the start is asked again every second.
 - **Backlight:** PWM on GPIO38 at 20 kHz, 10-bit. ESPHome runs it at 150 Hz (others at 100 Hz),
   where it whines faintly when dim; at 20 kHz it's silent and fades as smoothly. It stays off until
   the panel has started, so the power-on noise never shows.
@@ -202,7 +202,9 @@ boot countdown, a touch anywhere loads the saved app now and a long one forgets 
   `esp32-s3-devkitc-1` with the flash size and memory type overridden; Serial is UART0 through the
   CH340 (no `ARDUINO_USB_CDC_ON_BOOT`). The 16 MB holds one 4 MB app slot and ~12 MB of LittleFS.
 - **Saved apps** go to `/app.lua` on LittleFS (`AppStore.h`, as on the S3-Touch-LCD-2: NVS is too
-  small for big apps).
+  small for big apps). Each is written to a file beside it first and takes its place whole, so a power cut
+  during a save leaves the app before it. `device/test/drivers/run.sh` tries that on a Mac, with `screen.qr`
+  at every length and a touch chip that starts late.
 - **LVGL refreshed every 15 ms until 2026-11-10 (now as each scan starts: "In step with the scan"), and fonts aren't compressed** (since 2026-10-23, `lv_conf.h`).
   `LV_DEF_REFR_PERIOD` was 33, which held LVGL to 30 frames a second however fast it drew. Resident
   runs LVGL's timers at most every 5 ms (`lv_timer_handler_run_in_period(5)`), so the period should
@@ -440,6 +442,11 @@ and stage 1's card.
 7. **Backlight:** stage 1's fade from off to full is smooth, and so is dimming to 0.3 and back. At
    150 Hz, ESPHome's PWM, it whined faintly when dim; at 20 kHz it's silent and fades as smoothly,
    so the firmware runs it at 20 kHz.
+
+**Staying online** (since 2026-12-24, from the S3-Touch-LCD-2): Courier stops for good after 10 failed
+reconnects, and Wi-Fi lost during one leaves the board in its setup portal. `KeepConnecting.h` starts it
+again after a minute, and reboots out of the portal after three if the board was online earlier. Built
+here, but not yet seen to do it on this board.
 
 Also from that board:
 

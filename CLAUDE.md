@@ -77,9 +77,11 @@ apps; it can also mirror an app onto a real Resident board. Live at https://benc
   People learn it from the guide at `/guide` (`src/ui/Guide.tsx`): keep its steps true too;
   `tests/guide.test.ts` checks every control it names still exists.
 - **Firmware for a real board** lives in `firmware/<name>/`, one buildable PlatformIO project per
-  stage of Resident's start-building guide, with a README of what bring-up taught. Ask before
-  flashing a board. PlatformIO doesn't notice a changed `lv_conf.h` (LVGL includes it through a macro):
-  delete `.pio/build/<env>/lib*/lvgl`, or the old LVGL is flashed and the build still says SUCCESS.
+  stage of Resident's start-building guide, with a README of what bring-up taught. Libraries are
+  pinned exactly (`@1.13.0`, never `^`), the same in every project, BusIO and GFX before what depends
+  on them. Ask before flashing a board. PlatformIO doesn't notice a changed `lv_conf.h` (LVGL includes
+  it through a macro): delete `.pio/build/<env>/lib*/lvgl`, or the old LVGL is flashed and the build
+  still says SUCCESS.
   Profile before optimising firmware (`firmware/prof.py` and a board's `Profiler.h`), and
   check a change to a drawing path with the picture's hash (`Profiler.h`'s `h`): the scan itself
   still needs someone to look at the glass.

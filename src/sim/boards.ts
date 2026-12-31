@@ -15,9 +15,28 @@ export interface Board {
   libraries: Exclude<Library, 'leds'>[];
   /** Heap a Resident app can use, in KB, once Wi-Fi and TLS are up. Unset: not measured, not checked. */
   appRamKb?: number;
+  /** What an app's work costs on it with Bench's firmware (boardspeed.ts). Unset: not measured, so
+   *  Bench doesn't say how fast an app would run there. */
+  speed?: BoardSpeed;
   /** Where appRamKb comes from, or why it's missing. */
   note: string;
 }
+
+/** The time one Lua instruction, one drawing call and one pixel written take. */
+export interface BoardSpeed {
+  instructionNs: number;
+  callUs: number;
+  pixelNs: number;
+}
+
+/** An ESP32-S3 with its canvas in PSRAM: a 60×2 fillRect in 10 us and a 200×200 one in 2.5 ms
+ *  (firmware/xiao-round/README.md); 3.6 to 5 million instructions a second in plain loops (an M5StickS3,
+ *  see lua/prelude.lua), and ~3.3 in the flame of 2026-10-12, 30 ms a frame. */
+const S3_SPEED: BoardSpeed = { instructionNs: 300, callUs: 10, pixelNs: 60 };
+/** The ESP32-C6 at 160 MHz, its canvas in internal RAM: a 60×2 fillRect in 10 us, a full clear in 1.4 ms,
+ *  and its flame of 2026-10-12, 34.5 ms a tick without the push (firmware/c6-lcd147/README.md): 23,400
+ *  instructions and 183 calls, whose fills then took 50 us each. */
+const C6_SPEED: BoardSpeed = { instructionNs: 1000, callUs: 10, pixelNs: 25 };
 
 export const BOARDS: Board[] = [
   {
@@ -54,6 +73,7 @@ export const BOARDS: Board[] = [
     name: 'Seeed Studio XIAO ESP32S3 (behind the Round Display)',
     libraries: ['screen', 'lgfx', 'lvgl'],
     appRamKb: 8192,
+    speed: S3_SPEED,
     note: '8 MB PSRAM: Lua and LVGL live there.',
   },
   {
@@ -89,6 +109,7 @@ export const BOARDS: Board[] = [
     name: 'ESP32-S3R8 (on the board)',
     libraries: ['screen', 'lgfx', 'lvgl'],
     appRamKb: 8192,
+    speed: S3_SPEED,
     note: '8 MB octal PSRAM: Lua and LVGL live there.',
   },
   {
@@ -102,6 +123,7 @@ export const BOARDS: Board[] = [
     name: 'ESP32-S3 N16R8 (on the board)',
     libraries: ['screen', 'lgfx', 'lvgl'],
     appRamKb: 8192,
+    speed: S3_SPEED,
     note: '8 MB octal PSRAM: Lua and LVGL live there, next to the 450 KB frame the panel is scanned from.',
   },
   {
@@ -116,6 +138,7 @@ export const BOARDS: Board[] = [
     name: 'ESP32-C6 (on the board)',
     libraries: ['screen', 'lgfx'],
     appRamKb: 84,
+    speed: C6_SPEED,
     note: 'No PSRAM: Bench\'s firmware gives Lua an 88 KB heap of its own next to the 110 KB frame, Wi-Fi and TLS, ~84 KB free for an app (measured); too little for LVGL.',
   },
 ];

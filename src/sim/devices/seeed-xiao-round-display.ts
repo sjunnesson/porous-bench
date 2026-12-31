@@ -20,6 +20,8 @@ export default {
   firmwareRotation: 3,
   // Bench's firmware ticks on_tick every 33 ms (SandboxConfig::tickIntervalMs), not Resident's 100.
   tickMs: 33,
+  // and has LVGL draw every 15 (LV_DEF_REFR_PERIOD in its lv_conf.h), up to ~66 times a second.
+  lvglMs: 15,
   // Bench's firmware flips only the 16×16 tiles drawn on (Lcd::presentDirty).
   flip: { tile: 16 },
   boards: ['seeed-xiao-esp32s3-round-display'],

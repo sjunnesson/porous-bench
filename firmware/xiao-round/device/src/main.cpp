@@ -18,6 +18,7 @@
 #include "AppStore.h"
 #include "TlsInPsram.h"
 #include "BootGuard.h"
+#include "KeepConnecting.h"
 
 static constexpr const char* RESIDENT_HOST = "resident.inanimate.tech";
 static constexpr uint16_t RESIDENT_PORT = 443;
@@ -137,6 +138,7 @@ void loop() {
   uint32_t t0 = micros();
   sandbox.loop();
   BootGuard::loop();
+  KeepConnecting::loop(sandbox);
   uint32_t us = micros() - t0;
   loops++;
   loopUs += us;

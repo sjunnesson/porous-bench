@@ -8,6 +8,7 @@
 #include <Resident.h>
 #include <ResidentNvsStore.h>
 #include "BootGuard.h"
+#include "KeepConnecting.h"
 #include <ResidentLgfxModule.h>
 #include "Lcd.h"
 #include "ScreenDriver.h"
@@ -135,6 +136,7 @@ void loop() {
   uint32_t t0 = micros();
   sandbox.loop();
   BootGuard::loop();
+  KeepConnecting::loop(sandbox);
   uint32_t us = micros() - t0;
   loops++;
   loopUs += us;

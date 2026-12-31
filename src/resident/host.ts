@@ -94,6 +94,8 @@ interface Api {
   call(name: string, timeMs: number, arg?: unknown): string | null;
   lv_pump(timeMs: number, period: number): string | null;
   frame(timeMs: number): string | null;
+  /** The app's own Lua instructions so far. */
+  work(): number;
   /** The app ran on where a board's deadline can't stop it, so a board would hang: it's halted (see prelude.lua). */
   halted(): boolean;
 }
@@ -102,8 +104,15 @@ interface Api {
 const RING = 7;
 /** Resident's default on_tick interval; a device profile's tickMs overrides it, as its firmware does (Bench's colour boards tick at 33). */
 const TICK_MS = 100;
-/** LV_DEF_REFR_PERIOD on the reference board: LVGL's anim timer and display refresh run this often. */
+/** LVGL's own LV_DEF_REFR_PERIOD: its anim timer and display refresh run this often, unless the
+ *  profile says what its firmware set (lvglMs), or that it draws as the panel's scan starts (bus.scanHz). */
 const LV_PERIOD_MS = 33;
+/** Resident's default executionDeadlineMs; a device profile's deadlineMs overrides it, as its firmware does. */
+const DEADLINE_MS = 1000;
+/** The bridge's functions that draw for `lgfx` and `screen`. */
+const DRAWS = /^(lg_(fill|draw|push|print)|sc_(clear|text|fill|rect|line|tri|pixel|qr))/;
+/** The longest the loop waits between passes: how soon it notices a press, a touch or a sensor. */
+const PASS_MS = 5;
 /** The most an event's JSON may be, incoming or sent, in bytes, as the board takes it. */
 const EVENT_JSON_MAX = 1023;
 /**
@@ -152,6 +161,10 @@ export class ResidentHost {
   private owner: 'lgfx' | 'lvgl' | null = null;
   private lv: LvglScreen | null = null;
   private lastLvRefresh = -Infinity;
+  /** When LVGL's anim timer last came due, in the app's ms (as lvgl.lua keeps it), and on a scanned
+   *  panel the scan it last drew at. */
+  private lastLvAnim: number | null = null;
+  private lastScan = -1;
   closed = false;
 
   private constructor(
@@ -176,7 +189,16 @@ export class ResidentHost {
     engine.global.setMemoryMax(LUA_HEAP_MAX);
     const host = new ResidentHost(engine, board);
     board.display.clearClipRect(); // the last app's clip, as Resident's app reset clears it
-    engine.global.set('__ss_host', host.bridge());
+    const bridge = host.bridge() as Record<string, unknown>;
+    // Each of the app's drawing calls is one on a board too, however many shapes it's drawn with here.
+    for (const [name, fn] of Object.entries(bridge)) {
+      if (!DRAWS.test(name)) continue;
+      bridge[name] = (...args: unknown[]) => {
+        board.display.app.calls++;
+        return (fn as (...a: unknown[]) => unknown)(...args);
+      };
+    }
+    engine.global.set('__ss_host', bridge);
     engine.global.set('__ss_datetime_src', datetimeSrc);
     engine.global.set('__ss_lvgl_src', lvglSrc);
     host.api = engine.doStringSync(preludeSrc) as Api;
@@ -236,17 +258,52 @@ export class ResidentHost {
     // leds.on_frame: the LED driver's own frame timer, between ticks too.
     const frameErr = this.api.frame(this.timeMs);
     if (frameErr) this.reportError(frameErr, true);
+    if (this.closed) return;
+    const { app } = this.board.display;
+    app.instructions = this.api.work();
+    app.lvgl = this.owner === 'lvgl';
   }
 
   /**
-   * LVGL's own timer handler: animations and lvgl.Timers every LV_DEF_REFR_PERIOD, then a refresh
-   * of whatever changed. It runs between ticks, so Anim motion is ~30 fps while on_tick stays at 10.
+   * How long the loop can wait before its next pass, in ms: until the tick or LVGL comes due, and
+   * never more than PASS_MS. Waiting PASS_MS every time made a period of 15 come round every 18.
+   */
+  idleMs(): number {
+    if (this.closed) return PASS_MS;
+    const now = this.board.now();
+    const { bus, tickMs } = this.board.display.profile;
+    let due = Math.min(now + PASS_MS, this.lastTick + (tickMs ?? TICK_MS));
+    if (this.lv && bus.scanHz) due = Math.min(due, ((this.lastScan + 1) * 1000) / bus.scanHz);
+    else if (this.lv && this.lastLvAnim !== null) due = Math.min(due, this.loadedAt + this.lastLvAnim + this.lvPeriod);
+    return Math.max(0, due - now);
+  }
+
+  private get lvPeriod(): number {
+    return this.board.display.profile.lvglMs ?? LV_PERIOD_MS;
+  }
+
+  /**
+   * LVGL's own timer handler: animations every LV_DEF_REFR_PERIOD and lvgl.Timers on their own, then
+   * a refresh of whatever changed. It runs between ticks, so Anim motion is smoother than on_tick. On
+   * a panel the chip scans, Bench's firmware does all of it once as each scan starts (lvglOnScan in
+   * the Guition's main.cpp), and by the scan's own time, so a 33 ms timer comes on every second one.
    */
   private pumpLvgl(now: number) {
-    const err = this.api.lv_pump(this.timeMs, LV_PERIOD_MS);
+    const { scanHz } = this.board.display.profile.bus;
+    let at = this.timeMs;
+    let period = this.lvPeriod;
+    if (scanHz) {
+      const scan = Math.floor((now * scanHz) / 1000);
+      if (scan === this.lastScan) return;
+      this.lastScan = scan;
+      at = Math.max(0, Math.floor((scan * 1000) / scanHz - this.loadedAt));
+      period = 0;
+    }
+    if (this.lastLvAnim === null || at - this.lastLvAnim >= period) this.lastLvAnim = at;
+    const err = this.api.lv_pump(at, period);
     if (err) this.reportError(err, true);
     const lv = this.lv!;
-    if (this.owner !== 'lvgl' || !lv.dirty || now - this.lastLvRefresh < LV_PERIOD_MS) return;
+    if (this.owner !== 'lvgl' || !lv.dirty || now - this.lastLvRefresh < period) return;
     this.lastLvRefresh = now;
     if (lv.refresh()) this.track(this.board.display.show());
   }
@@ -559,6 +616,8 @@ export class ResidentHost {
       millis: () => Math.floor(b.now()),
       /** The browser's own clock, for the execution deadline (prelude.lua). */
       clock: () => performance.now(),
+      /** How long the board's firmware gives a dispatch. */
+      deadline_ms: () => d.profile.deadlineMs ?? DEADLINE_MS,
       flip: () => this.present(),
 
       // lgfx

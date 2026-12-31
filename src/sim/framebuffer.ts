@@ -26,6 +26,8 @@ const rgbOf = (c: Color) => {
 export class Framebuffer {
   readonly data: Uint16Array | Uint32Array | Uint8Array;
   dither = false;
+  /** Pixels written since the buffer was made, each time it's written (what drawing costs a board). */
+  drawn = 0;
   private dx0 = 0;
   private dy0 = 0;
   private dx1 = -1;
@@ -131,6 +133,7 @@ export class Framebuffer {
   }
 
   private touch(x0: number, y0: number, x1: number, y1: number) {
+    this.drawn += (x1 - x0 + 1) * (y1 - y0 + 1);
     const tiles = this.tiles;
     if (tiles) {
       const t = this.tile;

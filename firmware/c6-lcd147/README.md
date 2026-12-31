@@ -58,6 +58,10 @@ enter your network. The screen then shows the 8-character device ID.
 
 ## Quirks worth knowing
 
+- **Staying online** (since 2026-12-24, from the S3-Touch-LCD-2): Courier stops for good after 10 failed
+  reconnects, and Wi-Fi lost during one leaves the board in its setup portal. `KeepConnecting.h` starts it
+  again after a minute, and reboots out of the portal after three if the board was online earlier. Built
+  here, but not yet seen to do it on this board.
 - **Plugged into a computer with no monitor open, prints used to freeze the app** for ~30 s at a
   time, now and then (2026-11-01): the USB serial (the C6's own, `ARDUINO_USB_MODE=1`) waits for room
   in a print, up to 2 s each on core 3.x (20 × 100 ms), and Resident prints status lines every few

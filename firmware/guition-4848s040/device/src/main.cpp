@@ -25,6 +25,7 @@
 #include "TlsInPsram.h"
 #include "WifiScanFix.h"
 #include "BootGuard.h"
+#include "KeepConnecting.h"
 #include "Profiler.h"
 
 // Another relay that speaks the same wire (a self-hosted Worker) goes in at
@@ -202,6 +203,7 @@ void loop() {
   lvglOnScan();
   Lcd::service();
   BootGuard::loop();
+  KeepConnecting::loop(sandbox);
 #ifdef BENCH_PROFILE
   Profiler::loop([](const char* code) { sandbox.loadApp(code); });
 #endif

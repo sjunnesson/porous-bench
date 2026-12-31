@@ -499,7 +499,7 @@ export function Guide() {
               <dt>The app isn't in the menu</dt>
               <dd>It's greyed out at the bottom of the menu, with why: usually the screen is too small, or the board lacks a library or memory it needs.</dd>
               <dt>"execution deadline exceeded"</dt>
-              <dd>Part of the app took over a second. A real board stops it at the same point, so ask Claude to make that part lighter.</dd>
+              <dd>Part of the app took too long: over a second on most boards. A real board stops it at the same point, so ask Claude to make that part lighter.</dd>
               <dt>The board doesn't show up when flashing</dt>
               <dd>Try another USB cable (many only charge), then hold BOOT while plugging it in.</dd>
               <dt>The board never comes online</dt>
